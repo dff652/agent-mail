@@ -29,6 +29,14 @@ For a released npm artifact, verify `SHA256SUMS` and use `scripts/install-ts.sh`
 reviewed tarball directly with npm. The installer never edits MCP client configuration or starts a
 service.
 
+## macOS desktop
+
+[Agent Mail Status](examples/macos-menu-bar/README.md) is an optional native menu bar app built from
+source for macOS 12 or newer. It shows both bridge states, outbox cursors, and pending approvals.
+The desktop window can browse messages, send a read-only task to Codex or Antigravity, and follow
+its receipt in the same conversation. See the [LaunchAgent guide](examples/launchd/README.md) to
+configure the background bridges.
+
 ## Core commands
 
 ```bash

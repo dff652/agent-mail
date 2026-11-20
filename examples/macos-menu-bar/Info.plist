@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Agent Mail Status</string>
+  <key>CFBundleExecutable</key>
+  <string>AgentMailStatus</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.agent-mail.status</string>
+  <key>CFBundleName</key>
+  <string>Agent Mail Status</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.4.2</string>
+  <key>CFBundleVersion</key>
+  <string>6</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright 2026 dff652 and Agent Mail contributors</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>AgentMailProject</key>
+  <string>/</string>
+  <key>AgentMailExecutable</key>
+  <string></string>
+  <key>AgentMailSourceRevision</key>
+  <string></string>
+  <key>AgentMailLocalChanges</key>
+  <false/>
+</dict>
+</plist>

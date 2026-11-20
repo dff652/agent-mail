@@ -30,6 +30,8 @@ A single bridge invocation polls once. `--ticks N` bounds the number of polls an
 
 Add `<string>--tasks-only</string>` to `ProgramArguments` on the bridge for the identity you use as the interactive controller. That bridge advances its outbox cursor for `done` and `error` receipts and leaves the inbox delivery untouched for the desktop session to read and acknowledge. The other bridge can continue to process receipts automatically.
 
+Tasks sent from Agent Mail Status use `human@local`, so their receipts are addressed to `human@local`. The desktop window reads them directly from the project mailbox and leaves their delivery status untouched. These tasks do not require `--tasks-only` on either bridge.
+
 Add `<string>--notify</string>` to enable macOS notifications for approval waits, completed wakes, and wake failures. Notifications contain only the recipient, message and task IDs, action, business state, and failure class. They are best effort and suppressed during dry runs.
 
 ## Review approvals in the terminal
@@ -54,6 +56,8 @@ examples/launchd/bridge-ctl.sh --path "$project" status
 Both templates start in read mode. Automatic workspace edits require both an approved Agent Mail write task and `--allow-write` on the receiving bridge. An approved write at the head of the queue stops a bridge that lacks that flag and leaves its cursor in place. A runner or post-run verification failure also stops the loop so it cannot repeatedly spend quota on the same event.
 
 ## Operate the bridges
+
+The optional [Agent Mail Status menu bar app](../macos-menu-bar/README.md) shows both bridge states, cursors, and pending approvals. Its desktop window can send and track read-only tasks while both bridges run without `--allow-write`. The menu also opens the terminal console. For a shareable status summary, open **Settings → About Agent Mail → Copy diagnostic summary**.
 
 `bridge-ctl.sh status` shows the installed services' state and last exit code, pending approvals, and recent redacted Agent Mail errors. Use `AGENT_MAIL_BIN=/absolute/path/to/agent-mail` if the CLI is outside PATH. When run from a built checkout, the script can also use the local CLI with Node on PATH.
 
