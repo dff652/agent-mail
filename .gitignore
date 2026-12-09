@@ -4,8 +4,10 @@ packages/*/dist/
 .vite/
 *.tsbuildinfo
 
-# Runtime agent-mail data (project-local)
+# Runtime agent-mail data and local tool configs (project-local)
 .agent-mail/
+.agents/
+.codex/
 
 # Editors / OS
 .idea/

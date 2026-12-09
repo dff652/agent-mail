@@ -10,6 +10,8 @@
 - [Enrollment alpha.5 local acceptance](acceptance/enrollment-alpha5.md)
 - [Sent receipts alpha.7 acceptance](acceptance/sent-receipts-alpha7.md)
 - [MCP examples](../examples/mcp/README.md)
+- [macOS desktop installation and usage](../examples/macos-menu-bar/README.md)
+- [macOS LaunchAgent setup and operations](../examples/launchd/README.md)
 
 ## Architecture and security
 
