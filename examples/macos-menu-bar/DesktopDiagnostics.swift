@@ -1,11 +1,11 @@
 import AppKit
 
-struct BridgeStatus: Encodable {
+struct BridgeStatus: Encodable, Equatable {
     let state: String
     let cursor: Int64?
 }
 
-struct Snapshot: Encodable {
+struct Snapshot: Encodable, Equatable {
     let codex: BridgeStatus
     let antigravity: BridgeStatus
     let pendingApprovals: Int64?

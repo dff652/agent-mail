@@ -33,9 +33,11 @@ app and reopen it. The two LaunchAgents run independently of the desktop app.
 ## Browse and send read-only tasks
 
 **Mailbox** shows up to 100 recent messages involving `codex@local` or `antigravity@local`, including
-acknowledged messages. Search by preview, participant, or message ID. Use the type filter to narrow
-the list. Select a message to read its formatted body, then use the message actions to copy its ID
-or original body or to open related messages. Mailbox browsing leaves deliveries and cursors alone.
+acknowledged messages. While the Mailbox window is open, the message list refreshes automatically every
+five seconds and when bridge status updates. Search by preview, participant, or message ID. Use the type
+filter to narrow the list. Select a message to read its formatted body, then use the message actions to
+copy its ID or original body or to open related messages. Mailbox browsing leaves deliveries and cursors
+alone.
 
 1. Click **New Read-only Task**, select **Codex** or **Antigravity**, and enter the instructions.
 2. Click **Send read-only task**. Agent Mail queues it from `human@local` with effect `read`.

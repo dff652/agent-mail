@@ -19,6 +19,13 @@ private struct BridgeIdentity {
 
 final class WorkspaceStatus: ObservableObject {
     @Published var snapshot: Snapshot?
+    @Published var windowVisible = false
+    @Published var manualRefreshToken = 0
+    @Published var activeProject: URL
+
+    init(activeProject: URL) {
+        self.activeProject = activeProject
+    }
 }
 
 private struct ServiceReport {
@@ -135,10 +142,12 @@ private struct StatusReader {
     }
 }
 
-private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    let reader: StatusReader
+private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    let defaultProject: URL
+    private var reader: StatusReader { StatusReader(project: workspaceStatus.activeProject) }
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let queue = DispatchQueue(label: "org.agent-mail.status.refresh", qos: .utility)
+    private let projectMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let codex = NSMenuItem(title: "Codex · Checking…", action: nil, keyEquivalent: "")
     private let antigravity = NSMenuItem(title: "Antigravity · Checking…", action: nil, keyEquivalent: "")
     private let approvals = NSMenuItem(title: "Pending approvals · —", action: nil, keyEquivalent: "")
@@ -146,9 +155,12 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     private var timer: Timer?
     private var workspace: NSWindow?
     private var aboutPanel: NSPanel?
-    private let workspaceStatus = WorkspaceStatus()
+    private let workspaceStatus: WorkspaceStatus
 
-    init(reader: StatusReader) { self.reader = reader }
+    init(defaultProject: URL) {
+        self.defaultProject = defaultProject
+        self.workspaceStatus = WorkspaceStatus(activeProject: MailboxRegistry.initialProject(defaultProject: defaultProject))
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let button = item.button {
@@ -165,12 +177,11 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
-        let name = NSMenuItem(title: reader.project.lastPathComponent, action: nil, keyEquivalent: "")
-        name.toolTip = reader.project.path
-        for row in [name, codex, antigravity, approvals] {
+        updateProjectMenuItem()
+        for row in [projectMenuItem, codex, antigravity, approvals] {
             row.isEnabled = false
         }
-        menu.addItem(name)
+        menu.addItem(projectMenuItem)
         menu.addItem(.separator())
         menu.addItem(codex)
         menu.addItem(antigravity)
@@ -179,7 +190,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         for (title, action, key) in [
             ("Open Agent Mail", #selector(openWorkspace), "o"),
             ("Open Agent Mail TUI", #selector(openTUI), "t"),
-            ("Refresh", #selector(refresh), "r"),
+            ("Refresh", #selector(manualRefresh), "r"),
             (NSLocalizedString("About Agent Mail", comment: "Menu item for version and credits"), #selector(showAbout), ""),
             ("Quit Agent Mail Status", #selector(quit), "q"),
         ] {
@@ -191,6 +202,30 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         refresh()
         scheduleRefresh()
         if CommandLine.arguments.contains("--open-window") { openWorkspace() }
+    }
+
+    private func updateProjectMenuItem() {
+        let project = workspaceStatus.activeProject
+        projectMenuItem.title = MailboxRegistry.displayTitle(for: project, defaultProject: defaultProject)
+        projectMenuItem.toolTip = project.path
+    }
+
+    private func switchProject(to url: URL) {
+        let next = MailboxRegistry.selectProject(url)
+        guard next != workspaceStatus.activeProject else { return }
+        workspaceStatus.activeProject = next
+        updateProjectMenuItem()
+        workspace?.title = "Agent Mail — \(MailboxRegistry.displayTitle(for: next, defaultProject: defaultProject))"
+        refresh()
+        workspaceStatus.manualRefreshToken += 1
+    }
+
+    private func addAndSwitchProject(to url: URL) -> Bool {
+        guard let registered = MailboxRegistry.registerCustomProject(url, defaultProject: defaultProject) else {
+            return false
+        }
+        switchProject(to: registered)
+        return true
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -209,6 +244,13 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
 
     func menuWillOpen(_ menu: NSMenu) { refresh() }
 
+    @objc private func manualRefresh() {
+        refresh()
+        if workspaceStatus.windowVisible {
+            workspaceStatus.manualRefreshToken += 1
+        }
+    }
+
     @objc private func refresh() {
         guard !refreshInProgress else { return }
         refreshInProgress = true
@@ -218,7 +260,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.refreshInProgress = false
-                self.workspaceStatus.snapshot = snapshot
+                if self.workspaceStatus.snapshot != snapshot {
+                    self.workspaceStatus.snapshot = snapshot
+                }
                 self.codex.title = self.title(.codex, snapshot.codex)
                 self.antigravity.title = self.title(.antigravity, snapshot.antigravity)
                 let pending = snapshot.pendingApprovals.map(String.init) ?? "—"
@@ -239,15 +283,17 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     @objc private func openWorkspace() {
+        let wasVisible = workspaceStatus.windowVisible
+        workspaceStatus.windowVisible = true
         if workspace == nil {
             let cli = Bundle.main.object(forInfoDictionaryKey: "AgentMailExecutable") as? String
             let executable = cli.map { URL(fileURLWithPath: $0) }
-            let data = WorkspaceData(database: MailboxDatabase(project: reader.project))
             let view = WorkspaceView(
-                data: data,
-                settings: LeaseSettings(project: reader.project, executable: executable),
-                taskSender: ReadOnlyTaskSender(data: data, executable: executable),
+                defaultProject: defaultProject,
+                executable: executable,
                 status: workspaceStatus,
+                onSelectProject: { [weak self] url in self?.switchProject(to: url) },
+                onAddProject: { [weak self] url in self?.addAndSwitchProject(to: url) ?? false },
                 refreshChanged: { [weak self] in self?.scheduleRefresh() },
                 refreshStatus: { [weak self] in self?.refresh() },
                 openTUI: { [weak self] in self?.openTUI() },
@@ -257,15 +303,38 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
                 contentRect: NSRect(x: 0, y: 0, width: 1060, height: 640),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
             )
-            window.title = "Agent Mail — \(reader.project.lastPathComponent)"
+            window.title = "Agent Mail — \(MailboxRegistry.displayTitle(for: workspaceStatus.activeProject, defaultProject: defaultProject))"
             window.isReleasedWhenClosed = false
+            window.delegate = self
             window.contentView = NSHostingView(rootView: view)
             window.contentMinSize = NSSize(width: 900, height: 510)
             window.center()
             workspace = window
+        } else if wasVisible {
+            workspaceStatus.manualRefreshToken += 1
         }
+        refresh()
         NSApplication.shared.activate(ignoringOtherApps: true)
         workspace?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === workspace {
+            workspaceStatus.windowVisible = false
+        }
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        if notification.object as? NSWindow === workspace {
+            workspaceStatus.windowVisible = false
+        }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if notification.object as? NSWindow === workspace {
+            workspaceStatus.windowVisible = true
+            refresh()
+        }
     }
 
     @objc private func showAbout() {
@@ -293,14 +362,31 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     @objc private func openTUI() {
-        guard let script = Bundle.main.url(forResource: "Open Agent Mail", withExtension: "command") else {
-            showLaunchError("The TUI launcher is missing from the app bundle.")
-            return
+        let active = workspaceStatus.activeProject
+        let scriptURL: URL
+        if MailboxRegistry.standardized(active) == MailboxRegistry.standardized(defaultProject),
+           let bundled = Bundle.main.url(forResource: "Open Agent Mail", withExtension: "command") {
+            scriptURL = bundled
+        } else {
+            let cli = (Bundle.main.object(forInfoDictionaryKey: "AgentMailExecutable") as? String)
+                ?? (FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/agent-mail").path)
+            let escapedCli = "'" + cli.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            let escapedPath = "'" + active.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            let content = "#!/bin/bash\nexec \(escapedCli) tui --path \(escapedPath)\n"
+            let tempScript = FileManager.default.temporaryDirectory.appendingPathComponent("Open Agent Mail.command")
+            do {
+                try content.write(to: tempScript, atomically: true, encoding: .utf8)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tempScript.path)
+                scriptURL = tempScript
+            } catch {
+                showLaunchError(error.localizedDescription)
+                return
+            }
         }
         let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: configuration) { [weak self] _, error in
+        NSWorkspace.shared.open([scriptURL], withApplicationAt: terminal, configuration: configuration) { [weak self] _, error in
             if let error {
                 DispatchQueue.main.async { [weak self] in self?.showLaunchError(error.localizedDescription) }
             }
@@ -324,16 +410,17 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             FileHandle.standardError.write(Data("AgentMailProject must be an absolute path\n".utf8))
             exit(1)
         }
-        let reader = StatusReader(project: URL(fileURLWithPath: path, isDirectory: true)
-            .standardizedFileURL.resolvingSymlinksInPath())
+        let defaultProject = URL(fileURLWithPath: path, isDirectory: true)
+            .standardizedFileURL.resolvingSymlinksInPath()
         if CommandLine.arguments.dropFirst() == ["--snapshot"] {
+            let reader = StatusReader(project: defaultProject)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             print(String(decoding: try encoder.encode(reader.read()), as: UTF8.self))
             return
         }
         let application = NSApplication.shared
-        let controller = MenuBarController(reader: reader)
+        let controller = MenuBarController(defaultProject: defaultProject)
         application.setActivationPolicy(.accessory)
         application.delegate = controller
         withExtendedLifetime(controller) { application.run() }

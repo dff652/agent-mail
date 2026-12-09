@@ -13,15 +13,28 @@ enum StatusRefreshPreference {
 }
 
 struct WorkspaceView: View {
-    let data: WorkspaceData
-    let settings: LeaseSettings
-    let taskSender: ReadOnlyTaskSender
+    let defaultProject: URL
+    let executable: URL?
     @ObservedObject var status: WorkspaceStatus
+    let onSelectProject: (URL) -> Void
+    let onAddProject: (URL) -> Bool
     let refreshChanged: () -> Void
     let refreshStatus: () -> Void
     let openTUI: () -> Void
     let showAbout: () -> Void
     @StateObject private var navigation = WorkspaceNavigation()
+
+    private var activeData: WorkspaceData {
+        WorkspaceData(database: MailboxDatabase(project: status.activeProject))
+    }
+
+    private var activeSettings: LeaseSettings {
+        LeaseSettings(project: status.activeProject, executable: executable)
+    }
+
+    private var activeTaskSender: ReadOnlyTaskSender {
+        ReadOnlyTaskSender(data: activeData, executable: executable)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -30,26 +43,52 @@ struct WorkspaceView: View {
                 header
                 Divider()
                 if navigation.showSettings {
-                    WorkspaceSettingsView(settings: settings, refreshChanged: refreshChanged, showAbout: showAbout)
+                    WorkspaceSettingsView(settings: activeSettings, refreshChanged: refreshChanged, showAbout: showAbout)
+                        .id(status.activeProject.path)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
-                    MessagesView(data: data, state: navigation.mailbox)
+                    MessagesView(
+                        data: activeData,
+                        snapshot: status.snapshot,
+                        state: navigation.mailbox,
+                        isActive: status.windowVisible
+                    )
                 }
             }
             .background(Color(nsColor: .windowBackgroundColor))
         }
+        .onChange(of: status.snapshot) { snapshot in
+            if snapshot != nil, status.windowVisible, !navigation.showSettings {
+                navigation.mailbox.refreshID += 1
+            }
+        }
+        .onChange(of: status.manualRefreshToken) { _ in
+            if status.windowVisible, !navigation.showSettings {
+                navigation.mailbox.refreshID += 1
+            }
+        }
+        .onChange(of: status.activeProject) { _ in
+            navigation.mailbox.resetForProjectSwitch()
+        }
         .sheet(isPresented: $navigation.showComposer) {
-            NewTaskView(sender: taskSender) { submitted in
+            NewTaskView(sender: activeTaskSender) { submitted in
                 navigation.showSettings = false
                 navigation.mailbox.showThread(submitted.threadID, taskID: submitted.taskID, messageID: submitted.id)
                 navigation.showComposer = false
                 refreshStatus()
             }
         }
+        .alert("无法打开该目录", isPresented: $navigation.invalidProjectAlert) {
+            Button("确定", role: .cancel) {}
+        } message: {
+            Text("所选目录下未找到 .agent-mail/store.sqlite，请先在该目录运行 agent-mail init 或选择已初始化的信箱目录。")
+        }
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let mailboxOptions = MailboxRegistry.options(defaultProject: defaultProject)
+        let currentTitle = MailboxRegistry.displayTitle(for: status.activeProject, defaultProject: defaultProject)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
                 Image(systemName: "envelope.fill")
                     .font(.system(size: 14, weight: .semibold))
@@ -57,7 +96,42 @@ struct WorkspaceView: View {
                     .background(Color(red: 0.18, green: 0.34, blue: 0.54), in: RoundedRectangle(cornerRadius: 9))
                 Text("Agent Mail").font(.system(size: 15, weight: .semibold))
             }
-            .padding(.bottom, 13)
+            .padding(.bottom, 6)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("当前信箱")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(Color.white.opacity(0.62))
+                    .padding(.horizontal, 2)
+                Menu {
+                    ForEach(mailboxOptions) { option in
+                        Button {
+                            onSelectProject(option.url)
+                        } label: {
+                            HStack {
+                                Text(option.title)
+                                if MailboxRegistry.standardized(option.url) == MailboxRegistry.standardized(status.activeProject) {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("添加信箱目录…") {
+                        chooseMailboxDirectory()
+                    }
+                } label: {
+                    Text(verbatim: currentTitle)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .menuStyle(.borderlessButton)
+                .padding(.vertical, 6).padding(.horizontal, 9)
+                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.16)))
+            }
+            .padding(.bottom, 4)
             navigationButton("Mailbox", icon: "tray", isSettings: false)
             navigationButton("Settings", icon: "gearshape", isSettings: true)
             Spacer(minLength: 16)
@@ -70,10 +144,26 @@ struct WorkspaceView: View {
             .buttonStyle(.plain)
         }
         .foregroundColor(.white)
+        .colorScheme(.dark)
         .padding(15)
-        .frame(width: 170)
+        .frame(width: 178)
         .frame(maxHeight: .infinity)
         .background(Color(red: 0.09, green: 0.14, blue: 0.22))
+    }
+
+    private func chooseMailboxDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.prompt = "选择信箱目录"
+        panel.message = "请选择包含 .agent-mail/store.sqlite 的目录"
+        if panel.runModal() == .OK, let selected = panel.url {
+            if !onAddProject(selected) {
+                navigation.invalidProjectAlert = true
+            }
+        }
     }
 
     private func navigationButton(_ title: String, icon: String, isSettings: Bool) -> some View {
@@ -93,12 +183,18 @@ struct WorkspaceView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let flow = WorkspaceData.summarizeCommunication(
+            messages: navigation.mailbox.messages,
+            selectedThreadKey: navigation.mailbox.selectedThreadKey,
+            selectedMessageID: navigation.mailbox.selection,
+            snapshot: status.snapshot
+        )
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(navigation.showSettings ? "Settings" : "Mailbox")
                         .font(.system(size: 27, weight: .semibold))
-                    Text(verbatim: data.database.project.path)
+                    Text(verbatim: status.activeProject.path)
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -122,159 +218,470 @@ struct WorkspaceView: View {
                 }
             }
             if !navigation.showSettings {
-                HStack(spacing: 10) {
-                    bridgeCard("Codex", state: status.snapshot?.codex)
-                    bridgeCard("Antigravity", state: status.snapshot?.antigravity)
-                    statusCard("Pending approvals", symbol: "checkmark.shield", tint: .orange,
-                               summary: status.snapshot?.pendingApprovals.map(String.init) ?? "—")
+                HStack(spacing: 12) {
+                    CommunicationChannelView(
+                        flow: flow,
+                        antigravity: status.snapshot?.antigravity,
+                        codex: status.snapshot?.codex,
+                        onSelectThread: { threadKey, messageID in
+                            navigation.mailbox.focusThread(key: threadKey, messageID: messageID)
+                        }
+                    )
+                    compactApprovalCard(pending: status.snapshot?.pendingApprovals)
                 }
             }
         }
         .padding(.horizontal, 22).padding(.vertical, 17)
     }
 
-    private func bridgeCard(_ title: String, state: BridgeStatus?) -> some View {
-        let running = state?.state == "Running"
-        let cursor = state?.cursor.map(String.init) ?? "—"
-        return statusCard(
-            title, symbol: running ? "checkmark.circle.fill" : "circle.dashed", tint: running ? .green : .secondary,
-            summary: "\(state?.state ?? "Checking…") · Cursor \(cursor)"
+    private func compactApprovalCard(pending: Int64?) -> some View {
+        let count = pending ?? 0
+        let tint: Color = count > 0 ? .orange : .secondary
+        return HStack(spacing: 9) {
+            Image(systemName: count > 0 ? "exclamationmark.shield.fill" : "checkmark.shield")
+                .font(.system(size: 16))
+                .foregroundColor(count > 0 ? .orange : .secondary)
+                .frame(width: 30, height: 30)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Pending approvals")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(pending.map(String.init) ?? "—")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(count > 0 ? .orange : .primary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 10)
+        .frame(minWidth: 150, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(count > 0 ? Color.orange.opacity(0.45) : Color.primary.opacity(0.09))
+        )
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct CommunicationChannelView: View {
+    let flow: CommunicationFlowSnapshot
+    let antigravity: BridgeStatus?
+    let codex: BridgeStatus?
+    let onSelectThread: (String?, String?) -> Void
+
+    private var linkTint: Color {
+        switch flow.phase {
+        case .queued, .processing: return .accentColor
+        case .delivered: return .green
+        case .error: return .red
+        case .approvalBlocked: return .orange
+        case .idle: return .secondary
+        }
+    }
+
+    private var statusSymbol: String {
+        switch flow.phase {
+        case .queued: return "paperplane.fill"
+        case .processing: return "bolt.horizontal.fill"
+        case .delivered: return "checkmark.circle.fill"
+        case .error: return "exclamationmark.triangle.fill"
+        case .approvalBlocked: return "lock.shield.fill"
+        case .idle: return "circle.dotted"
+        }
+    }
+
+    private var antigravityHighlighted: Bool {
+        (flow.direction == .antigravityToCodex && flow.phase == .queued)
+            || (flow.direction == .codexToAntigravity && (flow.phase == .processing || flow.phase == .delivered))
+    }
+
+    private var codexHighlighted: Bool {
+        (flow.direction == .antigravityToCodex && (flow.phase == .processing || flow.phase == .queued))
+            || (flow.direction == .codexToAntigravity && flow.phase == .delivered)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            agentNodeCard(
+                title: "Antigravity",
+                symbol: "sparkles",
+                gradient: [Color(red: 0.24, green: 0.44, blue: 0.96), Color(red: 0.47, green: 0.32, blue: 0.92)],
+                bridge: antigravity,
+                highlighted: antigravityHighlighted
+            )
+            centerLink
+            agentNodeCard(
+                title: "Codex",
+                symbol: "chevron.left.forwardslash.chevron.right",
+                gradient: [Color(red: 0.06, green: 0.62, blue: 0.56), Color(red: 0.10, green: 0.48, blue: 0.72)],
+                bridge: codex,
+                highlighted: codexHighlighted
+            )
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.09)))
+    }
+
+    private func agentNodeCard(
+        title: String,
+        symbol: String,
+        gradient: [Color],
+        bridge: BridgeStatus?,
+        highlighted: Bool
+    ) -> some View {
+        let running = bridge?.state == "Running"
+        let cursor = bridge?.cursor.map(String.init) ?? "—"
+        let subtitle: String
+        if flow.isManualCliMode {
+            subtitle = cursor == "—" ? "CLI 共享模式" : "CLI 模式 · Cursor \(cursor)"
+        } else {
+            subtitle = "\(bridge?.state ?? "Checking…") · Cursor \(cursor)"
+        }
+        return HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 30, height: 30)
+                .background(LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(title).font(.system(size: 12, weight: .semibold))
+                    Circle()
+                        .fill(running ? Color.green : (flow.isManualCliMode ? Color.accentColor : Color.secondary.opacity(0.5)))
+                        .frame(width: 6, height: 6)
+                }
+                Text(verbatim: subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(minWidth: 168, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(highlighted ? linkTint.opacity(0.75) : Color.primary.opacity(0.10), lineWidth: highlighted ? 1.5 : 1)
         )
     }
 
-    private func statusCard(_ title: String, symbol: String, tint: Color, summary: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 16)).foregroundColor(tint)
-                .frame(width: 31, height: 31)
-                .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                Text(verbatim: summary).font(.caption).foregroundColor(.secondary).lineLimit(1)
+    private var centerLink: some View {
+        let isAnimating = flow.phase == .queued || flow.phase == .processing
+        return VStack(spacing: 6) {
+            ZStack {
+                if isAnimating {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
+                        let raw = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+                        let progress = flow.direction == .codexToAntigravity ? (1.0 - raw) : raw
+                        linkTrack(pulseProgress: CGFloat(progress))
+                    }
+                } else {
+                    linkTrack(pulseProgress: nil)
+                }
+
+                Button {
+                    onSelectThread(flow.activeThreadKey, flow.activeMessageID)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: statusSymbol)
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(verbatim: flow.statusLabel)
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(flow.phase == .idle ? .secondary : linkTint)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
+                    .overlay(Capsule().strokeBorder(linkTint.opacity(flow.phase == .idle ? 0.25 : 0.65), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(flow.activeThreadKey == nil && flow.activeMessageID == nil)
+                .help(flow.detailLabel)
             }
-            Spacer(minLength: 0)
+            .frame(height: 28)
+
+            HStack(spacing: 8) {
+                ForEach(flow.steps) { step in
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(stepColor(step.state))
+                            .frame(width: 5.5, height: 5.5)
+                        Text(verbatim: step.title)
+                            .font(.system(size: 10, weight: step.state == .active ? .semibold : .regular))
+                            .foregroundColor(step.state == .pending ? .secondary : .primary)
+                            .lineLimit(1)
+                    }
+                }
+            }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.09)))
-        .accessibilityElement(children: .combine)
+        .frame(minWidth: 230, maxWidth: .infinity)
+    }
+
+    private func linkTrack(pulseProgress: CGFloat?) -> some View {
+        GeometryReader { geometry in
+            let w = geometry.size.width
+            let y = geometry.size.height / 2
+            let leftX: CGFloat = 6
+            let rightX = max(leftX + 12, w - 6)
+            let dashed = flow.phase == .queued || flow.phase == .error || flow.phase == .approvalBlocked || flow.phase == .idle
+            ZStack {
+                Path { path in
+                    path.move(to: CGPoint(x: leftX, y: y))
+                    path.addLine(to: CGPoint(x: rightX, y: y))
+                }
+                .stroke(
+                    linkTint.opacity(flow.phase == .idle ? 0.35 : 0.78),
+                    style: StrokeStyle(lineWidth: flow.phase == .idle ? 1.5 : 2, dash: dashed ? [5, 4] : [])
+                )
+
+                Circle()
+                    .fill(linkTint.opacity(flow.phase == .idle ? 0.45 : 0.9))
+                    .frame(width: 6, height: 6)
+                    .position(x: leftX, y: y)
+
+                Circle()
+                    .fill(linkTint.opacity(flow.phase == .idle ? 0.45 : 0.9))
+                    .frame(width: 6, height: 6)
+                    .position(x: rightX, y: y)
+
+                if flow.direction == .antigravityToCodex {
+                    Path { path in
+                        path.move(to: CGPoint(x: rightX - 9, y: y - 4.5))
+                        path.addLine(to: CGPoint(x: rightX - 2, y: y))
+                        path.addLine(to: CGPoint(x: rightX - 9, y: y + 4.5))
+                    }
+                    .stroke(linkTint, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                } else if flow.direction == .codexToAntigravity {
+                    Path { path in
+                        path.move(to: CGPoint(x: leftX + 9, y: y - 4.5))
+                        path.addLine(to: CGPoint(x: leftX + 2, y: y))
+                        path.addLine(to: CGPoint(x: leftX + 9, y: y + 4.5))
+                    }
+                    .stroke(linkTint, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                }
+
+                if let pulseProgress {
+                    let span = rightX - leftX - 12
+                    let px = leftX + 6 + max(0, span) * pulseProgress
+                    Circle()
+                        .fill(linkTint)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: linkTint.opacity(0.6), radius: 3)
+                        .position(x: px, y: y)
+                }
+            }
+        }
+    }
+
+    private func stepColor(_ state: StepState) -> Color {
+        switch state {
+        case .done: return .green
+        case .active: return .accentColor
+        case .error: return .red
+        case .pending: return .secondary.opacity(0.4)
+        }
     }
 }
 
 private final class WorkspaceNavigation: ObservableObject {
     @Published var showSettings = false
     @Published var showComposer = false
+    @Published var invalidProjectAlert = false
     let mailbox = MailboxState()
 }
 
 private enum MessageFilter: String, CaseIterable {
-    case all = "All"
-    case tasks = "Tasks"
-    case replies = "Receipts"
-    case errors = "Errors"
+    case all = "全部"
+    case active = "进行中"
+    case review = "待签收"
+    case done = "已完结"
+    case error = "异常"
 
-    func includes(_ type: String) -> Bool {
+    func includes(_ thread: ConversationThreadSummary) -> Bool {
         switch self {
         case .all: return true
-        case .tasks: return type == "task"
-        case .replies: return type == "done"
-        case .errors: return type == "error"
+        case .active: return thread.stage.filterBucket == "active"
+        case .review: return thread.stage.filterBucket == "review"
+        case .done: return thread.stage.filterBucket == "done"
+        case .error: return thread.stage.filterBucket == "error"
         }
     }
 }
 
 private final class MailboxState: ObservableObject {
     @Published var messages: [MailMessage] = []
+    @Published var selectedThreadKey: String?
     @Published var selection: MailMessage.ID?
     @Published var search = ""
     @Published var filter = MessageFilter.all
     @Published var threadID: String?
     @Published var focusedTaskID: String?
     @Published var loadedThreadID: String?
-    @Published var bodyState = MessageBody.loading
-    @Published var loadedBodyID: MailMessage.ID?
+    @Published var conversationState = ConversationLoadState.loading
+    @Published var loadedConversationKey: String?
     @Published var listError: String?
     @Published var refreshID = 0
     @Published var loading = true
+    @Published var hasLoaded = false
 
     func showThread(_ threadID: String, taskID: String?, messageID: String) {
         search = ""
         filter = .all
-        self.threadID = threadID
+        self.threadID = nil
         focusedTaskID = taskID
+        selectedThreadKey = threadID
         selection = messageID
+        refreshID += 1
+    }
+
+    func focusThread(key: String?, messageID: String?) {
+        search = ""
+        filter = .all
+        threadID = nil
+        focusedTaskID = nil
+        if let key { selectedThreadKey = key }
+        if let messageID { selection = messageID }
+    }
+
+    func resetForProjectSwitch() {
+        messages = []
+        selectedThreadKey = nil
+        selection = nil
+        search = ""
+        filter = .all
+        threadID = nil
+        focusedTaskID = nil
+        loadedThreadID = nil
+        conversationState = .loading
+        loadedConversationKey = nil
+        listError = nil
+        loading = true
+        hasLoaded = false
         refreshID += 1
     }
 }
 
-private enum MessageBody {
-    case loading, text(String), unavailable(String)
+private enum ConversationLoadState: Equatable {
+    case loading
+    case loaded([ConversationMessage])
+    case unavailable(String)
 }
 
 private struct MessagesView: View {
     let data: WorkspaceData
+    let snapshot: Snapshot?
     @ObservedObject var state: MailboxState
+    let isActive: Bool
 
     private struct Query: Equatable {
+        let projectPath: String
         let threadID: String?
         let refreshID: Int
+    }
+
+    private struct ConversationQuery: Equatable {
+        let projectPath: String
+        let threadKey: String?
+        let refreshID: Int
+    }
+
+    private struct PollingKey: Equatable {
+        let projectPath: String
+        let threadID: String?
+        let active: Bool
     }
 
     private var currentMessages: [MailMessage] {
         state.loadedThreadID == state.threadID ? state.messages : []
     }
 
-    private var visibleMessages: [MailMessage] {
+    private var allThreads: [ConversationThreadSummary] {
+        WorkspaceData.buildThreads(from: currentMessages, snapshot: snapshot)
+    }
+
+    private var visibleThreads: [ConversationThreadSummary] {
         let search = state.search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return currentMessages.filter {
-            state.filter.includes($0.type) && $0.matches(search)
+        return allThreads.filter { thread in
+            guard state.filter.includes(thread) else { return false }
+            if search.isEmpty { return true }
+            if thread.title.localizedStandardContains(search)
+                || thread.latestPreview.localizedStandardContains(search)
+                || thread.stageLabel.localizedStandardContains(search)
+                || thread.id.localizedStandardContains(search) {
+                return true
+            }
+            return currentMessages.contains {
+                WorkspaceData.threadKey(for: $0) == thread.id && $0.matches(search)
+            }
         }
     }
 
     var body: some View {
-        let visible = visibleMessages
-        let query = Query(threadID: state.threadID, refreshID: state.refreshID)
+        let threads = visibleThreads
+        let selectedThread = threads.first(where: { $0.id == state.selectedThreadKey })
+            ?? allThreads.first(where: { $0.id == state.selectedThreadKey })
+        let query = Query(projectPath: data.database.project.path, threadID: state.threadID, refreshID: state.refreshID)
+        let convoQuery = ConversationQuery(
+            projectPath: query.projectPath,
+            threadKey: selectedThread?.id ?? state.selectedThreadKey,
+            refreshID: state.refreshID
+        )
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                filters(count: visible.count).padding(13)
+                filters(visibleCount: threads.count, totalCount: allThreads.count).padding(13)
                 Divider()
-                if visible.isEmpty {
+                if threads.isEmpty {
                     emptyList
                 } else {
-                    List(selection: $state.selection) {
-                        ForEach(visible) { message in
-                            row(message).tag(message.id)
+                    List(selection: $state.selectedThreadKey) {
+                        ForEach(threads) { thread in
+                            threadRow(thread).tag(thread.id)
                         }
                     }
                     .listStyle(.plain)
-                    .accessibilityLabel("Messages")
+                    .accessibilityLabel("Conversations")
                 }
             }
             .frame(width: 316)
             .background(Color(nsColor: .controlBackgroundColor))
             Divider()
-            detail(visible.first(where: { $0.id == state.selection }))
+            detail(selectedThread)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .task(id: query) { await loadMessages(query) }
-        .task(id: state.selection) { await loadBody(state.selection) }
-        .task(id: query.threadID) {
-            guard query.threadID != nil else { return }
+        .task(id: convoQuery) { await loadConversation(for: selectedThread) }
+        .task(id: PollingKey(projectPath: query.projectPath, threadID: query.threadID, active: isActive)) {
+            guard isActive else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
                 if !Task.isCancelled { state.refreshID += 1 }
+            }
+        }
+        .onChange(of: isActive) { active in
+            if active { state.refreshID += 1 }
+        }
+        .onChange(of: state.selectedThreadKey) { nextKey in
+            if let nextKey, let matched = allThreads.first(where: { $0.id == nextKey }) {
+                state.selection = matched.latestMessage.id
             }
         }
         .onChange(of: state.filter) { _ in clearHiddenSelection() }
         .onChange(of: state.search) { _ in clearHiddenSelection() }
     }
 
-    private func filters(count: Int) -> some View {
+    private func filters(visibleCount: Int, totalCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                TextField("Search messages", text: $state.search).textFieldStyle(.plain)
+                TextField("搜索会话主题、内容或成员", text: $state.search).textFieldStyle(.plain)
                 if !state.search.isEmpty {
                     Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundColor(.secondary).accessibilityLabel("Clear search")
@@ -283,7 +690,7 @@ private struct MessagesView: View {
             .padding(8)
             .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.12)))
-            Picker("Message type", selection: $state.filter) {
+            Picker("会话状态", selection: $state.filter) {
                 ForEach(MessageFilter.allCases, id: \.self) { filter in
                     Text(filter.rawValue).tag(filter)
                 }
@@ -291,42 +698,13 @@ private struct MessagesView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             HStack {
-                Text("\(count) of \(currentMessages.count) \(state.threadID == nil ? "recent messages" : "thread messages")")
+                Text("共 \(totalCount) 个会话 · 显示 \(visibleCount) 个")
                     .font(.caption).foregroundColor(.secondary)
                 Spacer(minLength: 0)
-                if state.threadID != nil {
-                    Button("Clear thread") {
-                        state.threadID = nil
-                        state.focusedTaskID = nil
-                    }.controlSize(.small)
-                }
             }
-            threadStatus
             if let error = state.listError {
                 Text(verbatim: error).font(.caption).foregroundColor(.orange)
             }
-        }
-    }
-
-    @ViewBuilder private var threadStatus: some View {
-        if state.threadID != nil, let taskID = state.focusedTaskID {
-            let receipt = currentMessages.first { $0.taskID == taskID && ["done", "error"].contains($0.type) }
-            HStack {
-                if let receipt {
-                    Label(receipt.type == "error" ? "Error receipt" : "Receipt received",
-                          systemImage: receipt.type == "error" ? "exclamationmark.triangle" : "checkmark.circle")
-                        .foregroundColor(receipt.type == "error" ? .orange : .green)
-                    Spacer(minLength: 0)
-                    Button("Open receipt") {
-                        state.search = ""
-                        state.filter = .all
-                        state.selection = receipt.id
-                    }.controlSize(.small)
-                } else {
-                    Label("Waiting for receipt", systemImage: "clock").foregroundColor(.secondary)
-                }
-            }
-            .font(.caption)
         }
     }
 
@@ -335,135 +713,446 @@ private struct MessagesView: View {
             if state.loading || state.loadedThreadID != state.threadID {
                 ProgressView().controlSize(.small)
             } else {
-                Image(systemName: "tray").font(.system(size: 23))
-                Text(state.listError != nil ? "Messages unavailable" : currentMessages.isEmpty ? "No messages" : "No matches")
+                Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 23))
+                Text(state.listError != nil ? "会话列表暂不可用" : allThreads.isEmpty ? "暂无通信会话" : "没有匹配的会话")
             }
         }
         .foregroundColor(.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func row(_ message: MailMessage) -> some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: symbol(message.type))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(tint(message.type))
-                .frame(width: 28, height: 28)
-                .background(tint(message.type).opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: message.preview.isEmpty ? kind(message.type) : message.preview)
-                    .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(verbatim: route(message)).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                Text(verbatim: formattedDate(message.timestamp))
-                    .font(.caption2).foregroundColor(.secondary).lineLimit(1)
+    private func threadRow(_ thread: ConversationThreadSummary) -> some View {
+        let stageTint = stageColor(thread.stage)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if thread.unreadForParticipant {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 7, height: 7)
+                }
+                Text(verbatim: thread.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Text(verbatim: formattedDate(thread.lastTimestamp))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+
+            Text(verbatim: "\(thread.latestSpeaker)：\(thread.latestPreview)")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+
+            HStack(spacing: 6) {
+                Text(verbatim: thread.stageLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(stageTint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(stageTint.opacity(0.12), in: Capsule())
+                Spacer(minLength: 4)
+                Text(verbatim: "\(thread.messageCount) 条")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
         }
         .padding(.vertical, 7)
     }
 
-    @ViewBuilder private func detail(_ message: MailMessage?) -> some View {
-        if let message {
+    @ViewBuilder private func detail(_ thread: ConversationThreadSummary?) -> some View {
+        if let thread {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label(kind(message.type), systemImage: symbol(message.type))
-                            .font(.system(size: 11, weight: .semibold)).foregroundColor(tint(message.type))
-                            .padding(.vertical, 4).padding(.horizontal, 8)
-                            .background(tint(message.type).opacity(0.12), in: Capsule())
-                        if !message.delivery.isEmpty {
-                            Text(verbatim: deliveryTitle(message.delivery)).font(.caption).foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        Menu {
-                            Button("Copy message ID") { copy(message.id) }
-                            if state.loadedBodyID == message.id, case .text(let text) = state.bodyState {
-                                Button("Copy body") { copy(text) }.disabled(text.isEmpty)
-                            }
-                            if let threadID = message.threadID {
-                                Button("Show related messages") {
-                                    state.showThread(threadID, taskID: message.taskID, messageID: message.id)
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                        .fixedSize()
-                        .accessibilityLabel("Message actions")
-                    }
-                    Text(verbatim: route(message)).font(.system(size: 22, weight: .semibold))
-                    Text(verbatim: formattedDate(message.timestamp)).font(.caption).foregroundColor(.secondary)
-                }
-                .padding(22)
+                conversationHeader(thread)
                 Divider()
-                ScrollView {
-                    bodyContent(message.id)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(22)
-                }
-                .id(message.id)
-                .accessibilityLabel("Message body")
+                conversationBody(thread: thread)
             }
             .background(Color(nsColor: .textBackgroundColor))
         } else {
             VStack(spacing: 10) {
-                Image(systemName: "envelope.open").font(.system(size: 28))
-                Text("Select a message").font(.headline)
+                Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 28))
+                Text("请在左侧选择一个会话").font(.headline)
             }
             .foregroundColor(.secondary)
         }
     }
 
-    @ViewBuilder private func bodyContent(_ id: MailMessage.ID) -> some View {
-        switch state.loadedBodyID == id ? state.bodyState : .loading {
-        case .loading: ProgressView().controlSize(.small)
-        case .text(let text):
-            if text.isEmpty {
-                Text("This message has no body.").foregroundColor(.secondary)
-            } else {
-                Text(displayBody(text)).font(.system(size: 14)).lineSpacing(5).textSelection(.enabled)
+    private func conversationHeader(_ thread: ConversationThreadSummary) -> some View {
+        let stageTint = stageColor(thread.stage)
+        let activeMessage = thread.latestMessage
+        let selectedItemBody: String? = {
+            if case .loaded(let items) = state.conversationState {
+                if let selectedID = state.selection, let hit = items.first(where: { $0.id == selectedID }) {
+                    return hit.body
+                }
+                return items.last?.body
             }
-        case .unavailable(let reason): Text(verbatim: reason).foregroundColor(.secondary)
+            return nil
+        }()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: thread.title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(2)
+                    Text(verbatim: "共 \(thread.messageCount) 条往来消息 · 最近更新 \(formattedDate(thread.lastTimestamp))")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer(minLength: 8)
+                Menu {
+                    if let threadID = thread.threadID {
+                        Button("复制会话编号") { copy(threadID) }
+                    }
+                    Button("复制最新消息编号") { copy(activeMessage.id) }
+                    if let body = selectedItemBody {
+                        Button("复制选中正文") { copy(body) }.disabled(body.isEmpty)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .fixedSize()
+                .accessibilityLabel("Session actions")
+            }
+
+            HStack(spacing: 10) {
+                Text(verbatim: thread.stageLabel)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(stageTint)
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 8)
+                    .background(stageTint.opacity(0.14), in: Capsule())
+                Text(verbatim: thread.nextStepHint)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) {
+                    ForEach(thread.steps) { step in
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(progressDotColor(step.state))
+                                .frame(width: 6, height: 6)
+                            Text(verbatim: step.title)
+                                .font(.system(size: 10.5, weight: step.state == .active ? .semibold : .regular))
+                                .foregroundColor(step.state == .pending ? .secondary : .primary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(stageTint.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(stageTint.opacity(0.22)))
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 13)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private func conversationBody(thread: ConversationThreadSummary) -> some View {
+        switch state.conversationState {
+        case .loading:
+            VStack {
+                Spacer()
+                ProgressView("正在加载会话记录…").controlSize(.small)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .unavailable(let reason):
+            VStack {
+                Spacer()
+                Text(verbatim: reason).foregroundColor(.secondary)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .loaded(let items):
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(items) { item in
+                            conversationBubble(item, isSelected: item.id == state.selection)
+                                .id(item.id)
+                        }
+                        if thread.stage != .completed {
+                            stageProgressFooter(for: thread)
+                        }
+                    }
+                    .padding(20)
+                }
+                .accessibilityLabel("Message body")
+                .onAppear {
+                    if let target = state.selection ?? items.last?.id {
+                        proxy.scrollTo(target, anchor: .center)
+                    }
+                }
+                .onChange(of: state.selection) { nextID in
+                    if let nextID {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            proxy.scrollTo(nextID, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func conversationBubble(_ item: ConversationMessage, isSelected: Bool) -> some View {
+        let msg = item.message
+        let rightAligned = isCodexSide(msg.sender)
+        let bubbleBg: Color = {
+            if msg.type == "error" { return Color.red.opacity(0.06) }
+            if msg.type == "done" { return Color.green.opacity(0.06) }
+            return rightAligned ? Color(red: 0.06, green: 0.56, blue: 0.56).opacity(0.06)
+                                : Color.accentColor.opacity(0.06)
+        }()
+        let borderTint: Color = {
+            if isSelected { return .accentColor }
+            if msg.type == "error" { return Color.red.opacity(0.35) }
+            if msg.type == "done" { return Color.green.opacity(0.32) }
+            return Color.primary.opacity(0.11)
+        }()
+
+        return HStack(alignment: .top, spacing: 10) {
+            if rightAligned {
+                Spacer(minLength: 44)
+            } else {
+                participantAvatar(for: msg.sender)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text(verbatim: senderDisplayName(msg.sender))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(senderColor(msg.sender))
+                    Text(verbatim: kind(msg.type))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(tint(msg.type))
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 6)
+                        .background(tint(msg.type).opacity(0.12), in: Capsule())
+                    if let deliveryBadge = bubbleDeliveryLabel(for: msg) {
+                        Text(verbatim: deliveryBadge)
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Text(verbatim: formattedDate(msg.timestamp))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Button {
+                        copy(item.body)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("复制本条正文")
+                }
+
+                if item.body.isEmpty {
+                    Text("此消息没有正文内容。")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                } else {
+                    Text(displayBody(item.body))
+                        .font(.system(size: 13.5))
+                        .lineSpacing(4.5)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(13)
+            .frame(maxWidth: 560, alignment: .leading)
+            .background(bubbleBg, in: RoundedRectangle(cornerRadius: 11))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11)
+                    .strokeBorder(borderTint, lineWidth: isSelected ? 1.6 : 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11))
+            .onTapGesture {
+                if state.selection != msg.id {
+                    state.selection = msg.id
+                }
+            }
+
+            if rightAligned {
+                participantAvatar(for: msg.sender)
+            } else {
+                Spacer(minLength: 44)
+            }
+        }
+    }
+
+    private func stageProgressFooter(for thread: ConversationThreadSummary) -> some View {
+        let stageTint = stageColor(thread.stage)
+        let rightAligned = isCodexSide(thread.latestMessage.recipient)
+        return HStack(spacing: 6) {
+            if rightAligned { Spacer() }
+            Image(systemName: thread.stage == .failed ? "exclamationmark.triangle.fill" : "clock")
+                .font(.system(size: 11))
+            Text(verbatim: thread.nextStepHint)
+                .font(.system(size: 11, weight: .medium))
+            if !rightAligned { Spacer() }
+        }
+        .foregroundColor(stageTint)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(stageTint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func participantAvatar(for sender: String) -> some View {
+        let symbolName: String
+        let gradient: [Color]
+        switch sender {
+        case "codex@local":
+            symbolName = "chevron.left.forwardslash.chevron.right"
+            gradient = [Color(red: 0.06, green: 0.62, blue: 0.56), Color(red: 0.10, green: 0.48, blue: 0.72)]
+        case "antigravity@local":
+            symbolName = "sparkles"
+            gradient = [Color(red: 0.24, green: 0.44, blue: 0.96), Color(red: 0.47, green: 0.32, blue: 0.92)]
+        default:
+            symbolName = "person.fill"
+            gradient = [Color.orange, Color(red: 0.85, green: 0.45, blue: 0.12)]
+        }
+        return Image(systemName: symbolName)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(width: 28, height: 28)
+            .background(LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
+    }
+
+    private func isCodexSide(_ address: String) -> Bool {
+        address == "codex@local"
+    }
+
+    private func senderDisplayName(_ address: String) -> String {
+        switch address {
+        case "codex@local": return "Codex"
+        case "antigravity@local": return "Antigravity"
+        case "human@local": return "Human"
+        default: return address
+        }
+    }
+
+    private func senderColor(_ address: String) -> Color {
+        switch address {
+        case "codex@local": return Color(red: 0.06, green: 0.56, blue: 0.52)
+        case "antigravity@local": return Color(red: 0.28, green: 0.44, blue: 0.92)
+        default: return .orange
+        }
+    }
+
+    private func stageColor(_ stage: ThreadProgressStage) -> Color {
+        switch stage {
+        case .waitingAccept, .inProgress: return .accentColor
+        case .waitingReview, .approvalBlocked: return .orange
+        case .completed: return .green
+        case .failed: return .red
+        }
+    }
+
+    private func progressDotColor(_ state: StepState) -> Color {
+        switch state {
+        case .done: return .green
+        case .active: return .accentColor
+        case .error: return .red
+        case .pending: return .secondary.opacity(0.4)
+        }
+    }
+
+    private func bubbleDeliveryLabel(for message: MailMessage) -> String? {
+        let raw = message.delivery.lowercased()
+        switch message.type {
+        case "task":
+            switch raw {
+            case "pending": return "待接单"
+            case "claimed": return "处理中"
+            case "acked": return "已处理"
+            default: return nil
+            }
+        case "done":
+            return raw == "acked" ? "已验收" : "待查收"
+        case "error":
+            return raw == "acked" ? "已确认异常" : "待处理"
+        default:
+            return nil
         }
     }
 
     @MainActor private func clearHiddenSelection() {
-        guard state.loadedThreadID == state.threadID, let selected = state.selection else { return }
-        if !visibleMessages.contains(where: { $0.id == selected }) { state.selection = nil }
-    }
-
-    @MainActor private func loadMessages(_ query: Query) async {
-        state.loading = true
-        let data = data
-        let result = await Task.detached { Result { try data.messages(threadID: query.threadID) } }.value
-        guard !Task.isCancelled, state.threadID == query.threadID, state.refreshID == query.refreshID else { return }
-        state.loading = false
-        switch result {
-        case .success(let loaded):
-            state.listError = nil
-            state.messages = loaded
-            state.loadedThreadID = query.threadID
-            clearHiddenSelection()
-        case .failure(let error): state.listError = error.localizedDescription
+        guard state.loadedThreadID == state.threadID, let selectedKey = state.selectedThreadKey else { return }
+        if !visibleThreads.contains(where: { $0.id == selectedKey }) {
+            state.selectedThreadKey = nil
+            state.selection = nil
         }
     }
 
-    @MainActor private func loadBody(_ id: MailMessage.ID?) async {
-        state.bodyState = .loading
-        guard let id else { return }
+    @MainActor private func loadMessages(_ query: Query) async {
+        if !state.hasLoaded || state.loadedThreadID != query.threadID {
+            state.loading = true
+        }
         let data = data
-        let result = await Task.detached { Result { try data.body(for: id) } }.value
-        guard !Task.isCancelled, id == state.selection else { return }
-        state.loadedBodyID = id
+        let result = await Task.detached { Result { try data.messages(threadID: query.threadID) } }.value
+        guard !Task.isCancelled, state.threadID == query.threadID, state.refreshID == query.refreshID else { return }
+        if state.loading { state.loading = false }
+        if !state.hasLoaded { state.hasLoaded = true }
         switch result {
-        case .success(let text):
-            state.bodyState = text.map(MessageBody.text) ?? .unavailable("This message is no longer available.")
-        case .failure(let error): state.bodyState = .unavailable(error.localizedDescription)
+        case .success(let loaded):
+            if state.listError != nil { state.listError = nil }
+            if state.messages != loaded { state.messages = loaded }
+            if state.loadedThreadID != query.threadID { state.loadedThreadID = query.threadID }
+            clearHiddenSelection()
+            if state.selectedThreadKey == nil, let latest = visibleThreads.first {
+                state.selectedThreadKey = latest.id
+                state.selection = latest.latestMessage.id
+            }
+        case .failure(let error):
+            let message = error.localizedDescription
+            if state.listError != message { state.listError = message }
+        }
+    }
+
+    @MainActor private func loadConversation(for thread: ConversationThreadSummary?) async {
+        guard let thread else {
+            state.loadedConversationKey = nil
+            state.conversationState = .loading
+            return
+        }
+        let convoKey = "\(data.database.project.path)::\(thread.id)"
+        if state.loadedConversationKey != convoKey {
+            state.conversationState = .loading
+        }
+        let anchor = thread.latestMessage
+        let data = data
+        let result = await Task.detached { Result { try data.conversation(for: anchor) } }.value
+        guard !Task.isCancelled, state.selectedThreadKey == thread.id else { return }
+        state.loadedConversationKey = convoKey
+        switch result {
+        case .success(let items):
+            let next: ConversationLoadState = .loaded(
+                items.isEmpty ? [ConversationMessage(message: anchor, body: "")] : items
+            )
+            if state.conversationState != next {
+                state.conversationState = next
+            }
+        case .failure(let error):
+            state.conversationState = .unavailable(error.localizedDescription)
         }
     }
 
     private func kind(_ type: String) -> String {
-        type == "done" ? "Receipt" : type.capitalized
+        switch type {
+        case "task": return "任务指令"
+        case "done": return "完成回执"
+        case "error": return "异常报告"
+        default: return type
+        }
     }
 
     private func symbol(_ type: String) -> String {
