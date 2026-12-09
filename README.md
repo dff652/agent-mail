@@ -31,7 +31,7 @@ service.
 
 ## macOS desktop
 
-[Agent Mail Status](examples/macos-menu-bar/README.md) is an optional native menu bar app built from
+[Agent Mail for macOS](examples/macos-menu-bar/README.md) is an optional native menu bar app built from
 source for macOS 12 or newer. It shows both bridge states, outbox cursors, and pending approvals.
 The desktop window can browse messages, send a read-only task to Codex or Antigravity, and follow
 its receipt in the same conversation. See the [LaunchAgent guide](examples/launchd/README.md) to

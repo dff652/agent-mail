@@ -112,5 +112,5 @@
 "Applies to future message claims. Execution and approval policies can be managed in Agent Mail TUI." = "应用于后续认领的消息。执行与审批策略可在 Agent Mail TUI 中管理。";
 "Open Agent Mail" = "打开 Agent Mail";
 "Open Agent Mail TUI" = "打开 Agent Mail TUI";
-"Quit Agent Mail Status" = "退出 Agent Mail Status";
+"Quit Agent Mail" = "退出 Agent Mail";
 "Checking…" = "检查中…";

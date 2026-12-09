@@ -1,6 +1,6 @@
-# Agent Mail Status for macOS
+# Agent Mail for macOS
 
-Agent Mail Status is a native menu bar companion for a local Agent Mail project. Click the envelope
+Agent Mail is a native menu bar companion for a local Agent Mail project. Click the envelope
 icon to see the Codex and Antigravity LaunchAgent states, outbox cursors, and pending approvals.
 Choose **Open Agent Mail** for the desktop window or **Open Agent Mail TUI** for the terminal console.
 
@@ -16,7 +16,7 @@ Run the following from the checkout root. Set `project` to the initialized proje
 ```bash
 checkout="$PWD"
 project="$checkout"
-app="$HOME/Applications/Agent Mail Status.app"
+app="$HOME/Applications/Agent Mail.app"
 agent_mail="$(command -v agent-mail || true)"
 agent_mail="${agent_mail:-$HOME/.local/bin/agent-mail}"
 "$agent_mail" version
@@ -27,7 +27,7 @@ open "$app" --args --open-window
 ```
 
 The build uses the checkout's locked SQLite source. The output path must be new. To upgrade, build
-at a staging path first, quit **Agent Mail Status** from the envelope menu, then replace the existing
+at a staging path first, quit **Agent Mail** from the envelope menu, then replace the existing
 app and reopen it. The two LaunchAgents run independently of the desktop app.
 
 ## Browse and send read-only tasks

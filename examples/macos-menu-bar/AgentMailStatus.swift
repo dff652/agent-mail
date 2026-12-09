@@ -192,7 +192,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             (NSLocalizedString("Open Agent Mail TUI", comment: ""), #selector(openTUI), "t"),
             (NSLocalizedString("Refresh", comment: ""), #selector(manualRefresh), "r"),
             (NSLocalizedString("About Agent Mail", comment: "Menu item for version and credits"), #selector(showAbout), ""),
-            (NSLocalizedString("Quit Agent Mail Status", comment: ""), #selector(quit), "q"),
+            (NSLocalizedString("Quit Agent Mail", comment: ""), #selector(quit), "q"),
         ] {
             let actionItem = NSMenuItem(title: title, action: action, keyEquivalent: key)
             actionItem.target = self

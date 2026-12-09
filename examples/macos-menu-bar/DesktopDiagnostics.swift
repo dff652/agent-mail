@@ -27,7 +27,7 @@ struct DesktopDiagnostics {
 
         // Construct a fixed report from version metadata and the body-free status snapshot.
         return [
-            "Agent Mail Status diagnostics",
+            "Agent Mail diagnostics",
             "Desktop version: \(desktop) (build \(build))",
             "Agent Mail CLI: \(version(cliVersion))",
             "Source revision: \(source)\(localChanges ? " (local changes)" : "")",

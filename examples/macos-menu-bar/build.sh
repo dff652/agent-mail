@@ -30,7 +30,7 @@ while (( $# )); do
 done
 
 if [[ "$(uname -s)" != Darwin ]]; then
-  printf '%s\n' 'Building Agent Mail Status requires macOS.' >&2
+  printf '%s\n' 'Building Agent Mail for macOS requires macOS.' >&2
   exit 2
 fi
 if [[ "$output" != *.app ]]; then
@@ -56,9 +56,9 @@ if [[ ! -f "$sqlite_source" ]]; then
   printf '%s\n' 'Run npm ci in packages/agent-mail to install the locked SQLite source.' >&2
   exit 2
 fi
-stage=$(mktemp -d "${TMPDIR:-/tmp}/agent-mail-status.XXXXXX")
+stage=$(mktemp -d "${TMPDIR:-/tmp}/agent-mail-app.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-app="$stage/Agent Mail Status.app"
+app="$stage/Agent Mail.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 
@@ -67,6 +67,9 @@ cp -R "$source_dir/zh-Hans.lproj" "$contents/Resources/"
 cp "$repo_dir/LICENSE" "$contents/Resources/LICENSE.txt"
 cp "$repo_dir/NOTICE" "$contents/Resources/NOTICE.txt"
 cp "$source_dir/CHANGELOG.md" "$contents/Resources/CHANGELOG.md"
+/usr/bin/xcrun --sdk macosx swift -module-cache-path "$stage/module-cache" \
+  "$source_dir/generate-icon.swift" "$stage/AppIcon.iconset"
+/usr/bin/iconutil -c icns "$stage/AppIcon.iconset" -o "$contents/Resources/AppIcon.icns"
 /usr/bin/plutil -replace AgentMailProject -string "$project" "$contents/Info.plist"
 /usr/bin/plutil -replace AgentMailExecutable -string "$cli" "$contents/Info.plist"
 if revision=$(git -C "$repo_dir" rev-parse --short=12 HEAD 2>/dev/null); then

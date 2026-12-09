@@ -1,4 +1,4 @@
-# Agent Mail Status release notes
+# Agent Mail for macOS release notes
 
 ## 0.4.2
 

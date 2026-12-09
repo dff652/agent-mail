@@ -39,7 +39,7 @@ struct DesktopAboutView: View {
                     .background(Color(red: 0.18, green: 0.34, blue: 0.54), in: RoundedRectangle(cornerRadius: 13))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: field("CFBundleDisplayName") ?? "Agent Mail Status")
+                    Text(verbatim: field("CFBundleDisplayName") ?? "Agent Mail")
                         .font(.system(size: 23, weight: .semibold))
                     Text("macOS menu bar and desktop workspace").foregroundColor(.secondary)
                 }
