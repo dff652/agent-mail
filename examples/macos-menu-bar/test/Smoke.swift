@@ -108,7 +108,7 @@ import SQLite3
         let deliveredFlow = WorkspaceData.summarizeCommunication(messages: [doneReply, claimedMsg], selectedMessageID: nil, snapshot: snapshotA)
         precondition(deliveredFlow.phase == .delivered && deliveredFlow.direction == .codexToAntigravity && deliveredFlow.activeMessageID == "m-done")
         precondition(deliveredFlow.steps.map(\.state) == [.done, .done, .done, .active])
-        precondition(deliveredFlow.statusLabel.contains("待 Antigravity 查收"))
+        precondition(deliveredFlow.statusLabel.contains("Awaiting Antigravity"))
 
         let ackedDoneReply = MailMessage(
             id: "m-done-acked", timestamp: "2026-12-02T07:55:30Z", sender: "codex@local",
@@ -118,7 +118,7 @@ import SQLite3
         let groupedThreads = WorkspaceData.buildThreads(from: [ackedDoneReply, claimedMsg], snapshot: snapshotA)
         precondition(groupedThreads.count == 1)
         precondition(groupedThreads[0].id == "thr-1" && groupedThreads[0].messageCount == 2)
-        precondition(groupedThreads[0].stage == .completed && groupedThreads[0].stageLabel == "已验收完结")
+        precondition(groupedThreads[0].stage == .completed && groupedThreads[0].stageLabel == "Completed")
         precondition(groupedThreads[0].steps.map(\.state) == [.done, .done, .done, .done])
 
         let errorReply = MailMessage(

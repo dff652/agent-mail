@@ -1,6 +1,14 @@
 import Foundation
 import SQLite3
 
+func localizedText(_ key: String) -> String {
+    NSLocalizedString(key, comment: "")
+}
+
+func localizedFormat(_ key: String, _ args: CVarArg...) -> String {
+    String(format: NSLocalizedString(key, comment: ""), arguments: args)
+}
+
 struct MailboxDatabase {
     let project: URL
 
@@ -406,8 +414,11 @@ extension WorkspaceData {
         return orderedKeys.compactMap { key -> ConversationThreadSummary? in
             guard let items = grouped[key], let latest = items.first else { return nil }
             let firstTask = items.last(where: { $0.type == "task" }) ?? items.last!
-            let rawTitle = firstTask.preview.trimmingCharacters(in: .whitespacesAndNewlines)
-            let title = rawTitle.isEmpty ? "\(participantName(firstTask.sender)) → \(participantName(firstTask.recipient))" : rawTitle
+            let rawTitle = firstTask.preview
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .drop(while: { $0 == "#" || $0 == " " })
+            let cleanedTitle = String(rawTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = cleanedTitle.isEmpty ? "\(participantName(firstTask.sender)) → \(participantName(firstTask.recipient))" : cleanedTitle
             let latestPreview = latest.preview.trimmingCharacters(in: .whitespacesAndNewlines)
             let eval = evaluateThread(items, latest: latest, pendingApprovals: pendingApprovals)
             let unread = latest.delivery.lowercased() == "pending" && latest.type != "task"
@@ -452,16 +463,16 @@ extension WorkspaceData {
             return CommunicationFlowSnapshot(
                 direction: .idle,
                 phase: .approvalBlocked,
-                statusLabel: "待人工审批 (\(pendingApprovals))",
-                detailLabel: "等待人工审批通过后继续投递",
+                statusLabel: localizedFormat("Pending approvals (%lld)", pendingApprovals),
+                detailLabel: localizedText("Waiting for manual approval before continuing delivery."),
                 activeMessageID: nil,
                 activeThreadID: nil,
                 activeThreadKey: nil,
                 steps: [
-                    CommunicationStep(id: "send", title: "下发任务", state: .done),
-                    CommunicationStep(id: "claim", title: "人工审批", state: .active),
-                    CommunicationStep(id: "reply", title: "交付结果", state: .pending),
-                    CommunicationStep(id: "ack", title: "验收签收", state: .pending),
+                    CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                    CommunicationStep(id: "claim", title: localizedText("Approval"), state: .active),
+                    CommunicationStep(id: "reply", title: localizedText("Deliver"), state: .pending),
+                    CommunicationStep(id: "ack", title: localizedText("Accept"), state: .pending),
                 ],
                 isManualCliMode: isManualCliMode
             )
@@ -471,16 +482,16 @@ extension WorkspaceData {
             return CommunicationFlowSnapshot(
                 direction: .idle,
                 phase: .idle,
-                statusLabel: "空闲 · 暂无会话",
-                detailLabel: isManualCliMode ? "CLI 共享模式 · 等待发信" : "暂无活跃通信会话",
+                statusLabel: localizedText("Idle · No conversations"),
+                detailLabel: isManualCliMode ? localizedText("CLI shared mode · Waiting for messages") : localizedText("No active conversation"),
                 activeMessageID: nil,
                 activeThreadID: nil,
                 activeThreadKey: nil,
                 steps: [
-                    CommunicationStep(id: "send", title: "下发任务", state: .pending),
-                    CommunicationStep(id: "claim", title: "认领处理", state: .pending),
-                    CommunicationStep(id: "reply", title: "交付结果", state: .pending),
-                    CommunicationStep(id: "ack", title: "验收签收", state: .pending),
+                    CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .pending),
+                    CommunicationStep(id: "claim", title: localizedText("Claim"), state: .pending),
+                    CommunicationStep(id: "reply", title: localizedText("Deliver"), state: .pending),
+                    CommunicationStep(id: "ack", title: localizedText("Accept"), state: .pending),
                 ],
                 isManualCliMode: isManualCliMode
             )
@@ -534,13 +545,13 @@ extension WorkspaceData {
             return ThreadEvaluation(
                 stage: .approvalBlocked,
                 phase: .approvalBlocked,
-                stageLabel: "待人工审批 (\(pendingApprovals))",
-                nextStepHint: "等待人工审批后交给 \(receiver) 执行",
+                stageLabel: localizedFormat("Pending approvals (%lld)", pendingApprovals),
+                nextStepHint: localizedFormat("Waiting for approval before handing off to %@.", receiver),
                 steps: [
-                    CommunicationStep(id: "send", title: "下发任务", state: .done),
-                    CommunicationStep(id: "claim", title: "人工审批", state: .active),
-                    CommunicationStep(id: "reply", title: "交付结果", state: .pending),
-                    CommunicationStep(id: "ack", title: "验收签收", state: .pending),
+                    CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                    CommunicationStep(id: "claim", title: localizedText("Approval"), state: .active),
+                    CommunicationStep(id: "reply", title: localizedText("Deliver"), state: .pending),
+                    CommunicationStep(id: "ack", title: localizedText("Accept"), state: .pending),
                 ]
             )
         }
@@ -549,13 +560,13 @@ extension WorkspaceData {
             return ThreadEvaluation(
                 stage: .failed,
                 phase: .error,
-                stageLabel: "执行异常 · 待处理",
-                nextStepHint: "\(sender) 执行报错，请查看详情并处理",
+                stageLabel: localizedText("Failed · Needs attention"),
+                nextStepHint: localizedFormat("%@ reported an error; inspect details.", sender),
                 steps: [
-                    CommunicationStep(id: "send", title: "下发任务", state: .done),
-                    CommunicationStep(id: "claim", title: "认领处理", state: .done),
-                    CommunicationStep(id: "reply", title: "异常中断", state: .error),
-                    CommunicationStep(id: "ack", title: "验收签收", state: .pending),
+                    CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                    CommunicationStep(id: "claim", title: localizedText("Claim"), state: .done),
+                    CommunicationStep(id: "reply", title: localizedText("Error"), state: .error),
+                    CommunicationStep(id: "ack", title: localizedText("Accept"), state: .pending),
                 ]
             )
         }
@@ -565,26 +576,26 @@ extension WorkspaceData {
                 return ThreadEvaluation(
                     stage: .completed,
                     phase: .delivered,
-                    stageLabel: "已验收完结",
-                    nextStepHint: "\(sender) 已交付结果，\(receiver) 已签收确认",
+                    stageLabel: localizedText("Completed"),
+                    nextStepHint: localizedFormat("%@ delivered the result; %@ acknowledged.", sender, receiver),
                     steps: [
-                        CommunicationStep(id: "send", title: "下发任务", state: .done),
-                        CommunicationStep(id: "claim", title: "认领处理", state: .done),
-                        CommunicationStep(id: "reply", title: "交付结果", state: .done),
-                        CommunicationStep(id: "ack", title: "已验收", state: .done),
+                        CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                        CommunicationStep(id: "claim", title: localizedText("Claim"), state: .done),
+                        CommunicationStep(id: "reply", title: localizedText("Deliver"), state: .done),
+                        CommunicationStep(id: "ack", title: localizedText("Accepted"), state: .done),
                     ]
                 )
             }
             return ThreadEvaluation(
                 stage: .waitingReview,
                 phase: .delivered,
-                stageLabel: "已交付 · 待 \(receiver) 查收",
-                nextStepHint: "\(sender) 已交付结果，等待 \(receiver) 确认验收",
+                stageLabel: localizedFormat("Delivered · Awaiting %@", receiver),
+                nextStepHint: localizedFormat("%@ delivered the result; awaiting %@.", sender, receiver),
                 steps: [
-                    CommunicationStep(id: "send", title: "下发任务", state: .done),
-                    CommunicationStep(id: "claim", title: "认领处理", state: .done),
-                    CommunicationStep(id: "reply", title: "交付结果", state: .done),
-                    CommunicationStep(id: "ack", title: "待 \(receiver) 查收", state: .active),
+                    CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                    CommunicationStep(id: "claim", title: localizedText("Claim"), state: .done),
+                    CommunicationStep(id: "reply", title: localizedText("Deliver"), state: .done),
+                    CommunicationStep(id: "ack", title: localizedFormat("Awaiting %@", receiver), state: .active),
                 ]
             )
         }
@@ -594,13 +605,13 @@ extension WorkspaceData {
                 return ThreadEvaluation(
                     stage: .completed,
                     phase: .delivered,
-                    stageLabel: "已验收完结",
-                    nextStepHint: "本轮任务已完成交付与验收",
+                    stageLabel: localizedText("Completed"),
+                    nextStepHint: localizedText("Task delivered and acknowledged."),
                     steps: [
-                        CommunicationStep(id: "send", title: "下发任务", state: .done),
-                        CommunicationStep(id: "claim", title: "认领处理", state: .done),
-                        CommunicationStep(id: "reply", title: "交付结果", state: .done),
-                        CommunicationStep(id: "ack", title: "已验收", state: .done),
+                        CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                        CommunicationStep(id: "claim", title: localizedText("Claim"), state: .done),
+                        CommunicationStep(id: "reply", title: localizedText("Deliver"), state: .done),
+                        CommunicationStep(id: "ack", title: localizedText("Accepted"), state: .done),
                     ]
                 )
             }
@@ -608,26 +619,26 @@ extension WorkspaceData {
                 return ThreadEvaluation(
                     stage: .inProgress,
                     phase: .processing,
-                    stageLabel: "\(receiver) 处理中",
-                    nextStepHint: "\(receiver) 已认领任务，正在执行并准备回传",
+                    stageLabel: localizedFormat("%@ working", receiver),
+                    nextStepHint: localizedFormat("%@ claimed the task and is working on it.", receiver),
                     steps: [
-                        CommunicationStep(id: "send", title: "下发任务", state: .done),
-                        CommunicationStep(id: "claim", title: "已认领", state: .done),
-                        CommunicationStep(id: "reply", title: "\(receiver) 处理中", state: .active),
-                        CommunicationStep(id: "ack", title: "验收签收", state: .pending),
+                        CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                        CommunicationStep(id: "claim", title: localizedText("Claimed"), state: .done),
+                        CommunicationStep(id: "reply", title: localizedFormat("%@ working", receiver), state: .active),
+                        CommunicationStep(id: "ack", title: localizedText("Accept"), state: .pending),
                     ]
                 )
             }
             return ThreadEvaluation(
                 stage: .waitingAccept,
                 phase: .queued,
-                stageLabel: "待 \(receiver) 接单",
-                nextStepHint: "\(sender) 已下发任务，等待 \(receiver) 读取并认领",
+                stageLabel: localizedFormat("Waiting for %@", receiver),
+                nextStepHint: localizedFormat("%@ sent a task; waiting for %@ to claim.", sender, receiver),
                 steps: [
-                    CommunicationStep(id: "send", title: "下发任务", state: .done),
-                    CommunicationStep(id: "claim", title: "待接单", state: .active),
-                    CommunicationStep(id: "reply", title: "交付结果", state: .pending),
-                    CommunicationStep(id: "ack", title: "验收签收", state: .pending),
+                    CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                    CommunicationStep(id: "claim", title: localizedText("Waiting"), state: .active),
+                    CommunicationStep(id: "reply", title: localizedText("Deliver"), state: .pending),
+                    CommunicationStep(id: "ack", title: localizedText("Accept"), state: .pending),
                 ]
             )
         }
@@ -635,22 +646,22 @@ extension WorkspaceData {
         return ThreadEvaluation(
             stage: .completed,
             phase: .delivered,
-            stageLabel: "已送达",
+            stageLabel: localizedText("Delivered"),
             nextStepHint: routeDetail(for: latest),
             steps: [
-                CommunicationStep(id: "send", title: "下发任务", state: .done),
-                CommunicationStep(id: "claim", title: "认领处理", state: .done),
-                CommunicationStep(id: "reply", title: "交付结果", state: .done),
-                CommunicationStep(id: "ack", title: "已送达", state: .done),
+                CommunicationStep(id: "send", title: localizedText("Dispatch"), state: .done),
+                CommunicationStep(id: "claim", title: localizedText("Claim"), state: .done),
+                CommunicationStep(id: "reply", title: localizedText("Deliver"), state: .done),
+                CommunicationStep(id: "ack", title: localizedText("Delivered"), state: .done),
             ]
         )
     }
 
     private static func typeDisplayName(_ type: String) -> String {
         switch type {
-        case "task": return "任务指令"
-        case "done": return "完成回执"
-        case "error": return "异常报告"
+        case "task": return localizedText("Task")
+        case "done": return localizedText("Receipt")
+        case "error": return localizedText("Error")
         default: return type
         }
     }

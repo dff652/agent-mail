@@ -78,10 +78,10 @@ struct WorkspaceView: View {
                 refreshStatus()
             }
         }
-        .alert("无法打开该目录", isPresented: $navigation.invalidProjectAlert) {
-            Button("确定", role: .cancel) {}
+        .alert("Unable to open folder", isPresented: $navigation.invalidProjectAlert) {
+            Button("OK", role: .cancel) {}
         } message: {
-            Text("所选目录下未找到 .agent-mail/store.sqlite，请先在该目录运行 agent-mail init 或选择已初始化的信箱目录。")
+            Text("No .agent-mail/store.sqlite found in the selected folder. Run agent-mail init there first or choose an initialized mailbox.")
         }
     }
 
@@ -98,7 +98,7 @@ struct WorkspaceView: View {
             }
             .padding(.bottom, 6)
             VStack(alignment: .leading, spacing: 5) {
-                Text("当前信箱")
+                Text("Current mailbox")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(Color.white.opacity(0.62))
                     .padding(.horizontal, 2)
@@ -108,7 +108,7 @@ struct WorkspaceView: View {
                             onSelectProject(option.url)
                         } label: {
                             HStack {
-                                Text(option.title)
+                                Text(verbatim: option.title)
                                 if MailboxRegistry.standardized(option.url) == MailboxRegistry.standardized(status.activeProject) {
                                     Image(systemName: "checkmark")
                                 }
@@ -116,7 +116,7 @@ struct WorkspaceView: View {
                         }
                     }
                     Divider()
-                    Button("添加信箱目录…") {
+                    Button("Add mailbox folder…") {
                         chooseMailboxDirectory()
                     }
                 } label: {
@@ -157,8 +157,8 @@ struct WorkspaceView: View {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
-        panel.prompt = "选择信箱目录"
-        panel.message = "请选择包含 .agent-mail/store.sqlite 的目录"
+        panel.prompt = localizedText("Select mailbox folder")
+        panel.message = localizedText("Select a directory containing .agent-mail/store.sqlite")
         if panel.runModal() == .OK, let selected = panel.url {
             if !onAddProject(selected) {
                 navigation.invalidProjectAlert = true
@@ -166,7 +166,7 @@ struct WorkspaceView: View {
         }
     }
 
-    private func navigationButton(_ title: String, icon: String, isSettings: Bool) -> some View {
+    private func navigationButton(_ title: LocalizedStringKey, icon: String, isSettings: Bool) -> some View {
         let selected = navigation.showSettings == isSettings
         return Button {
             navigation.showSettings = isSettings
@@ -189,17 +189,36 @@ struct WorkspaceView: View {
             selectedMessageID: navigation.mailbox.selection,
             snapshot: status.snapshot
         )
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(navigation.showSettings ? "Settings" : "Mailbox")
-                        .font(.system(size: 27, weight: .semibold))
-                    Text(verbatim: status.activeProject.path)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text(navigation.showSettings ? "Settings" : "Mailbox")
+                    .font(.system(size: 20, weight: .semibold))
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(status.activeProject.path, forType: .string)
+                    navigation.copiedPath = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        navigation.copiedPath = false
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: navigation.copiedPath ? "checkmark" : "folder")
+                            .font(.system(size: 10))
+                            .foregroundColor(navigation.copiedPath ? .green : .secondary)
+                        Text(verbatim: status.activeProject.path)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.05), in: Capsule())
                 }
-                Spacer()
+                .buttonStyle(.plain)
+                .frame(maxWidth: 360, alignment: .leading)
+                .help(navigation.copiedPath ? localizedText("Copied") : "\(status.activeProject.path) — \(localizedText("Copy mailbox path"))")
+                Spacer(minLength: 8)
                 if !navigation.showSettings {
                     Button {
                         navigation.mailbox.refreshID += 1
@@ -207,61 +226,29 @@ struct WorkspaceView: View {
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
-                    .controlSize(.large)
+                    .controlSize(.regular)
                     Button {
                         navigation.showComposer = true
                     } label: {
                         Label("New Read-only Task", systemImage: "square.and.pencil")
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .controlSize(.regular)
                 }
             }
             if !navigation.showSettings {
-                HStack(spacing: 12) {
-                    CommunicationChannelView(
-                        flow: flow,
-                        antigravity: status.snapshot?.antigravity,
-                        codex: status.snapshot?.codex,
-                        onSelectThread: { threadKey, messageID in
-                            navigation.mailbox.focusThread(key: threadKey, messageID: messageID)
-                        }
-                    )
-                    compactApprovalCard(pending: status.snapshot?.pendingApprovals)
-                }
+                CommunicationChannelView(
+                    flow: flow,
+                    antigravity: status.snapshot?.antigravity,
+                    codex: status.snapshot?.codex,
+                    pendingApprovals: status.snapshot?.pendingApprovals,
+                    onSelectThread: { threadKey, messageID in
+                        navigation.mailbox.focusThread(key: threadKey, messageID: messageID)
+                    }
+                )
             }
         }
-        .padding(.horizontal, 22).padding(.vertical, 17)
-    }
-
-    private func compactApprovalCard(pending: Int64?) -> some View {
-        let count = pending ?? 0
-        let tint: Color = count > 0 ? .orange : .secondary
-        return HStack(spacing: 9) {
-            Image(systemName: count > 0 ? "exclamationmark.shield.fill" : "checkmark.shield")
-                .font(.system(size: 16))
-                .foregroundColor(count > 0 ? .orange : .secondary)
-                .frame(width: 30, height: 30)
-                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Pending approvals")
-                    .font(.system(size: 11, weight: .semibold))
-                Text(pending.map(String.init) ?? "—")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(count > 0 ? .orange : .primary)
-                    .monospacedDigit()
-            }
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 10)
-        .frame(minWidth: 150, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(count > 0 ? Color.orange.opacity(0.45) : Color.primary.opacity(0.09))
-        )
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, 20).padding(.vertical, 12)
     }
 }
 
@@ -269,6 +256,7 @@ private struct CommunicationChannelView: View {
     let flow: CommunicationFlowSnapshot
     let antigravity: BridgeStatus?
     let codex: BridgeStatus?
+    let pendingApprovals: Int64?
     let onSelectThread: (String?, String?) -> Void
 
     private var linkTint: Color {
@@ -292,14 +280,20 @@ private struct CommunicationChannelView: View {
         }
     }
 
+    private var isLivePhase: Bool {
+        flow.phase == .queued || flow.phase == .processing || flow.phase == .error || flow.phase == .approvalBlocked
+    }
+
     private var antigravityHighlighted: Bool {
-        (flow.direction == .antigravityToCodex && flow.phase == .queued)
-            || (flow.direction == .codexToAntigravity && (flow.phase == .processing || flow.phase == .delivered))
+        guard isLivePhase else { return false }
+        return (flow.direction == .antigravityToCodex && flow.phase == .queued)
+            || (flow.direction == .codexToAntigravity && (flow.phase == .processing || flow.phase == .error))
     }
 
     private var codexHighlighted: Bool {
-        (flow.direction == .antigravityToCodex && (flow.phase == .processing || flow.phase == .queued))
-            || (flow.direction == .codexToAntigravity && flow.phase == .delivered)
+        guard isLivePhase else { return false }
+        return (flow.direction == .antigravityToCodex && (flow.phase == .processing || flow.phase == .queued || flow.phase == .error))
+            || (flow.direction == .codexToAntigravity && flow.phase == .queued)
     }
 
     var body: some View {
@@ -319,11 +313,49 @@ private struct CommunicationChannelView: View {
                 bridge: codex,
                 highlighted: codexHighlighted
             )
+            Divider()
+                .frame(height: 30)
+                .padding(.horizontal, 2)
+            approvalBadge
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.09)))
+    }
+
+    private var approvalBadge: some View {
+        let count = pendingApprovals ?? 0
+        let active = count > 0
+        let tint: Color = active ? .orange : .secondary
+        return HStack(spacing: 7) {
+            Image(systemName: active ? "exclamationmark.shield.fill" : "checkmark.shield")
+                .font(.system(size: 14))
+                .foregroundColor(tint)
+                .frame(width: 26, height: 26)
+                .background(tint.opacity(active ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Pending approvals")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Text(pendingApprovals.map(String.init) ?? "—")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(active ? .orange : .primary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(minWidth: 112, alignment: .leading)
+        .background(active ? Color.orange.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(active ? Color.orange.opacity(0.4) : Color.clear)
+        )
+        .accessibilityElement(children: .combine)
     }
 
     private func agentNodeCard(
@@ -337,19 +369,22 @@ private struct CommunicationChannelView: View {
         let cursor = bridge?.cursor.map(String.init) ?? "—"
         let subtitle: String
         if flow.isManualCliMode {
-            subtitle = cursor == "—" ? "CLI 共享模式" : "CLI 模式 · Cursor \(cursor)"
+            subtitle = cursor == "—"
+                ? localizedText("CLI shared mode")
+                : localizedFormat("CLI mode · Cursor %@", cursor)
         } else {
-            subtitle = "\(bridge?.state ?? "Checking…") · Cursor \(cursor)"
+            let stateText = bridge?.state ?? localizedText("Checking…")
+            subtitle = "\(stateText) · Cursor \(cursor)"
         }
         return HStack(spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.white)
-                .frame(width: 30, height: 30)
+                .frame(width: 26, height: 26)
                 .background(LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 8))
+                            in: RoundedRectangle(cornerRadius: 7))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
                     Text(title).font(.system(size: 12, weight: .semibold))
                     Circle()
@@ -357,72 +392,55 @@ private struct CommunicationChannelView: View {
                         .frame(width: 6, height: 6)
                 }
                 Text(verbatim: subtitle)
-                    .font(.caption)
+                    .font(.system(size: 10.5))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 8)
-        .frame(minWidth: 168, alignment: .leading)
-        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+        .padding(.vertical, 6)
+        .frame(minWidth: 152, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
         .overlay(
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(highlighted ? linkTint.opacity(0.75) : Color.primary.opacity(0.10), lineWidth: highlighted ? 1.5 : 1)
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(highlighted ? linkTint.opacity(0.75) : Color.primary.opacity(0.09), lineWidth: highlighted ? 1.5 : 1)
         )
     }
 
     private var centerLink: some View {
         let isAnimating = flow.phase == .queued || flow.phase == .processing
-        return VStack(spacing: 6) {
-            ZStack {
-                if isAnimating {
-                    TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
-                        let raw = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-                        let progress = flow.direction == .codexToAntigravity ? (1.0 - raw) : raw
-                        linkTrack(pulseProgress: CGFloat(progress))
-                    }
-                } else {
-                    linkTrack(pulseProgress: nil)
+        return ZStack {
+            if isAnimating {
+                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
+                    let raw = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+                    let progress = flow.direction == .codexToAntigravity ? (1.0 - raw) : raw
+                    linkTrack(pulseProgress: CGFloat(progress))
                 }
-
-                Button {
-                    onSelectThread(flow.activeThreadKey, flow.activeMessageID)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: statusSymbol)
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(verbatim: flow.statusLabel)
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(flow.phase == .idle ? .secondary : linkTint)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-                    .overlay(Capsule().strokeBorder(linkTint.opacity(flow.phase == .idle ? 0.25 : 0.65), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .disabled(flow.activeThreadKey == nil && flow.activeMessageID == nil)
-                .help(flow.detailLabel)
+            } else {
+                linkTrack(pulseProgress: nil)
             }
-            .frame(height: 28)
 
-            HStack(spacing: 8) {
-                ForEach(flow.steps) { step in
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(stepColor(step.state))
-                            .frame(width: 5.5, height: 5.5)
-                        Text(verbatim: step.title)
-                            .font(.system(size: 10, weight: step.state == .active ? .semibold : .regular))
-                            .foregroundColor(step.state == .pending ? .secondary : .primary)
-                            .lineLimit(1)
-                    }
+            Button {
+                onSelectThread(flow.activeThreadKey, flow.activeMessageID)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: statusSymbol)
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(verbatim: flow.statusLabel)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
                 }
+                .foregroundColor(flow.phase == .idle ? .secondary : linkTint)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
+                .overlay(Capsule().strokeBorder(linkTint.opacity(flow.phase == .idle ? 0.25 : 0.55), lineWidth: 1))
             }
+            .buttonStyle(.plain)
+            .disabled(flow.activeThreadKey == nil && flow.activeMessageID == nil)
+            .help(flow.detailLabel)
         }
-        .frame(minWidth: 230, maxWidth: .infinity)
+        .frame(minWidth: 190, maxWidth: .infinity, minHeight: 28, maxHeight: 28)
     }
 
     private func linkTrack(pulseProgress: CGFloat?) -> some View {
@@ -480,30 +498,24 @@ private struct CommunicationChannelView: View {
             }
         }
     }
-
-    private func stepColor(_ state: StepState) -> Color {
-        switch state {
-        case .done: return .green
-        case .active: return .accentColor
-        case .error: return .red
-        case .pending: return .secondary.opacity(0.4)
-        }
-    }
 }
 
 private final class WorkspaceNavigation: ObservableObject {
     @Published var showSettings = false
     @Published var showComposer = false
     @Published var invalidProjectAlert = false
+    @Published var copiedPath = false
     let mailbox = MailboxState()
 }
 
 private enum MessageFilter: String, CaseIterable {
-    case all = "全部"
-    case active = "进行中"
-    case review = "待签收"
-    case done = "已完结"
-    case error = "异常"
+    case all = "All"
+    case active = "Active"
+    case review = "Review"
+    case done = "Done"
+    case error = "Errors"
+
+    var label: String { localizedText(rawValue) }
 
     func includes(_ thread: ConversationThreadSummary) -> Bool {
         switch self {
@@ -531,6 +543,7 @@ private final class MailboxState: ObservableObject {
     @Published var refreshID = 0
     @Published var loading = true
     @Published var hasLoaded = false
+    @Published var copiedMessageID: String?
 
     func showThread(_ threadID: String, taskID: String?, messageID: String) {
         search = ""
@@ -681,7 +694,7 @@ private struct MessagesView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                TextField("搜索会话主题、内容或成员", text: $state.search).textFieldStyle(.plain)
+                TextField("Search conversations, content, or participants", text: $state.search).textFieldStyle(.plain)
                 if !state.search.isEmpty {
                     Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundColor(.secondary).accessibilityLabel("Clear search")
@@ -690,15 +703,15 @@ private struct MessagesView: View {
             .padding(8)
             .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.12)))
-            Picker("会话状态", selection: $state.filter) {
+            Picker("Filter", selection: $state.filter) {
                 ForEach(MessageFilter.allCases, id: \.self) { filter in
-                    Text(filter.rawValue).tag(filter)
+                    Text(verbatim: filter.label).tag(filter)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             HStack {
-                Text("共 \(totalCount) 个会话 · 显示 \(visibleCount) 个")
+                Text(verbatim: localizedFormat("%lld threads · %lld shown", Int64(totalCount), Int64(visibleCount)))
                     .font(.caption).foregroundColor(.secondary)
                 Spacer(minLength: 0)
             }
@@ -714,7 +727,11 @@ private struct MessagesView: View {
                 ProgressView().controlSize(.small)
             } else {
                 Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 23))
-                Text(state.listError != nil ? "会话列表暂不可用" : allThreads.isEmpty ? "暂无通信会话" : "没有匹配的会话")
+                Text(verbatim: state.listError != nil
+                     ? localizedText("Conversations unavailable")
+                     : allThreads.isEmpty
+                     ? localizedText("No conversations yet")
+                     : localizedText("No matching conversations"))
             }
         }
         .foregroundColor(.secondary)
@@ -740,7 +757,7 @@ private struct MessagesView: View {
                     .lineLimit(1)
             }
 
-            Text(verbatim: "\(thread.latestSpeaker)：\(thread.latestPreview)")
+            Text(verbatim: "\(thread.latestSpeaker): \(thread.latestPreview)")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
@@ -753,7 +770,7 @@ private struct MessagesView: View {
                     .padding(.vertical, 2)
                     .background(stageTint.opacity(0.12), in: Capsule())
                 Spacer(minLength: 4)
-                Text(verbatim: "\(thread.messageCount) 条")
+                Text(verbatim: localizedFormat("%lld msgs", Int64(thread.messageCount)))
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
@@ -772,7 +789,7 @@ private struct MessagesView: View {
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 28))
-                Text("请在左侧选择一个会话").font(.headline)
+                Text("Select a conversation on the left").font(.headline)
             }
             .foregroundColor(.secondary)
         }
@@ -790,24 +807,26 @@ private struct MessagesView: View {
             }
             return nil
         }()
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: thread.title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .lineLimit(2)
-                    Text(verbatim: "共 \(thread.messageCount) 条往来消息 · 最近更新 \(formattedDate(thread.lastTimestamp))")
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(thread.title)
+                    Text(verbatim: localizedFormat("%lld messages · Updated %@", Int64(thread.messageCount), formattedDate(thread.lastTimestamp)))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 8)
                 Menu {
                     if let threadID = thread.threadID {
-                        Button("复制会话编号") { copy(threadID) }
+                        Button("Copy thread ID") { copy(threadID) }
                     }
-                    Button("复制最新消息编号") { copy(activeMessage.id) }
+                    Button("Copy latest message ID") { copy(activeMessage.id) }
                     if let body = selectedItemBody {
-                        Button("复制选中正文") { copy(body) }.disabled(body.isEmpty)
+                        Button("Copy selected body") { copy(body) }.disabled(body.isEmpty)
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -816,16 +835,16 @@ private struct MessagesView: View {
                 .accessibilityLabel("Session actions")
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Text(verbatim: thread.stageLabel)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(stageTint)
-                    .padding(.vertical, 3)
-                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 7)
                     .background(stageTint.opacity(0.14), in: Capsule())
                 Text(verbatim: thread.nextStepHint)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(.primary)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 HStack(spacing: 8) {
@@ -833,7 +852,7 @@ private struct MessagesView: View {
                         HStack(spacing: 3) {
                             Circle()
                                 .fill(progressDotColor(step.state))
-                                .frame(width: 6, height: 6)
+                                .frame(width: 5.5, height: 5.5)
                             Text(verbatim: step.title)
                                 .font(.system(size: 10.5, weight: step.state == .active ? .semibold : .regular))
                                 .foregroundColor(step.state == .pending ? .secondary : .primary)
@@ -842,13 +861,13 @@ private struct MessagesView: View {
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(stageTint.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(stageTint.opacity(0.22)))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(stageTint.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(stageTint.opacity(0.18)))
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 13)
+        .padding(.vertical, 10)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -857,7 +876,7 @@ private struct MessagesView: View {
         case .loading:
             VStack {
                 Spacer()
-                ProgressView("正在加载会话记录…").controlSize(.small)
+                ProgressView("Loading conversation…").controlSize(.small)
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -871,7 +890,7 @@ private struct MessagesView: View {
         case .loaded(let items):
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(items) { item in
                             conversationBubble(item, isSelected: item.id == state.selection)
                                 .id(item.id)
@@ -880,7 +899,8 @@ private struct MessagesView: View {
                             stageProgressFooter(for: thread)
                         }
                     }
-                    .padding(20)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
                 }
                 .accessibilityLabel("Message body")
                 .onAppear {
@@ -902,6 +922,7 @@ private struct MessagesView: View {
     private func conversationBubble(_ item: ConversationMessage, isSelected: Bool) -> some View {
         let msg = item.message
         let rightAligned = isCodexSide(msg.sender)
+        let isCopied = state.copiedMessageID == msg.id
         let bubbleBg: Color = {
             if msg.type == "error" { return Color.red.opacity(0.06) }
             if msg.type == "done" { return Color.green.opacity(0.06) }
@@ -917,12 +938,12 @@ private struct MessagesView: View {
 
         return HStack(alignment: .top, spacing: 10) {
             if rightAligned {
-                Spacer(minLength: 44)
+                Spacer(minLength: 28)
             } else {
                 participantAvatar(for: msg.sender)
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     Text(verbatim: senderDisplayName(msg.sender))
                         .font(.system(size: 12, weight: .semibold))
@@ -944,35 +965,41 @@ private struct MessagesView: View {
                         .foregroundColor(.secondary)
                     Button {
                         copy(item.body)
+                        state.copiedMessageID = msg.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            if state.copiedMessageID == msg.id {
+                                state.copiedMessageID = nil
+                            }
+                        }
                     } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
+                        Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11, weight: isCopied ? .semibold : .regular))
+                            .foregroundColor(isCopied ? .green : .secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("复制本条正文")
+                    .help(isCopied ? localizedText("Copied") : localizedText("Copy message body"))
                 }
 
                 if item.body.isEmpty {
-                    Text("此消息没有正文内容。")
+                    Text("This message has no body.")
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
                 } else {
                     Text(displayBody(item.body))
-                        .font(.system(size: 13.5))
-                        .lineSpacing(4.5)
+                        .font(.system(size: 13))
+                        .lineSpacing(4)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(13)
-            .frame(maxWidth: 560, alignment: .leading)
-            .background(bubbleBg, in: RoundedRectangle(cornerRadius: 11))
+            .padding(12)
+            .frame(maxWidth: 720, alignment: .leading)
+            .background(bubbleBg, in: RoundedRectangle(cornerRadius: 10))
             .overlay(
-                RoundedRectangle(cornerRadius: 11)
-                    .strokeBorder(borderTint, lineWidth: isSelected ? 1.6 : 1)
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(borderTint, lineWidth: isSelected ? 1.5 : 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 11))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
             .onTapGesture {
                 if state.selection != msg.id {
                     state.selection = msg.id
@@ -982,7 +1009,7 @@ private struct MessagesView: View {
             if rightAligned {
                 participantAvatar(for: msg.sender)
             } else {
-                Spacer(minLength: 44)
+                Spacer(minLength: 28)
             }
         }
     }
@@ -1071,15 +1098,15 @@ private struct MessagesView: View {
         switch message.type {
         case "task":
             switch raw {
-            case "pending": return "待接单"
-            case "claimed": return "处理中"
-            case "acked": return "已处理"
+            case "pending": return localizedText("Pending claim")
+            case "claimed": return localizedText("In progress")
+            case "acked": return localizedText("Acknowledged")
             default: return nil
             }
         case "done":
-            return raw == "acked" ? "已验收" : "待查收"
+            return raw == "acked" ? localizedText("Accepted") : localizedText("Pending review")
         case "error":
-            return raw == "acked" ? "已确认异常" : "待处理"
+            return raw == "acked" ? localizedText("Error acknowledged") : localizedText("Needs attention")
         default:
             return nil
         }
@@ -1148,9 +1175,9 @@ private struct MessagesView: View {
 
     private func kind(_ type: String) -> String {
         switch type {
-        case "task": return "任务指令"
-        case "done": return "完成回执"
-        case "error": return "异常报告"
+        case "task": return localizedText("Task")
+        case "done": return localizedText("Receipt")
+        case "error": return localizedText("Error report")
         default: return type
         }
     }
@@ -1297,7 +1324,7 @@ private struct WorkspaceSettingsView: View {
             GroupBox("Menu bar") {
                 Picker("Status refresh interval", selection: $refreshSeconds) {
                     ForEach(StatusRefreshPreference.choices, id: \.self) { value in
-                        Text("\(value) seconds").tag(value)
+                        Text(verbatim: localizedFormat("%lld seconds", Int64(value))).tag(value)
                     }
                 }
                 .fixedSize().onChange(of: refreshSeconds) { _ in refreshChanged() }
@@ -1348,7 +1375,7 @@ private struct WorkspaceSettingsView: View {
         case .success(let value):
             state.savedLease = value
             state.leaseInput = String(value)
-            if saving { state.feedback = "Saved." }
+            if saving { state.feedback = localizedText("Saved.") }
         case .failure(let error): state.feedback = error.localizedDescription
         }
     }

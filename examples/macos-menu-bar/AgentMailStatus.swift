@@ -188,11 +188,11 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         menu.addItem(approvals)
         menu.addItem(.separator())
         for (title, action, key) in [
-            ("Open Agent Mail", #selector(openWorkspace), "o"),
-            ("Open Agent Mail TUI", #selector(openTUI), "t"),
-            ("Refresh", #selector(manualRefresh), "r"),
+            (NSLocalizedString("Open Agent Mail", comment: ""), #selector(openWorkspace), "o"),
+            (NSLocalizedString("Open Agent Mail TUI", comment: ""), #selector(openTUI), "t"),
+            (NSLocalizedString("Refresh", comment: ""), #selector(manualRefresh), "r"),
             (NSLocalizedString("About Agent Mail", comment: "Menu item for version and credits"), #selector(showAbout), ""),
-            ("Quit Agent Mail Status", #selector(quit), "q"),
+            (NSLocalizedString("Quit Agent Mail Status", comment: ""), #selector(quit), "q"),
         ] {
             let actionItem = NSMenuItem(title: title, action: action, keyEquivalent: key)
             actionItem.target = self
